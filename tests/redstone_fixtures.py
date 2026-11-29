@@ -336,6 +336,38 @@ def trapdoor_piston_notification_actions():
     ]
 
 
+def wall_trapdoor_observer_actions():
+    wall, trapdoor, observer = (20,80,4), (20,80,3), (19,80,4)
+    signal, roof = (20,80,2), (20,81,4)
+    return [
+        place(wall,"cobblestone_wall"),place(trapdoor,"iron_trapdoor",facing="north",half="top"),
+        place(observer,"observer",facing="east"),step(8),
+        check("closed trapdoor has no wall connection",wall,"cobblestone_wall",north="none"),
+        place(signal,"redstone_block"),
+        check("open trapdoor gives the wall a low connection",wall,"cobblestone_wall",north="low"),
+        step(2),check("observer detects the wall shape change",observer,"observer",powered="true"),
+        place(roof,"stone"),
+        check("covered wall arm becomes tall",wall,"cobblestone_wall",north="tall"),
+        place(signal,"air"),
+        check("closing the trapdoor removes the wall connection",wall,"cobblestone_wall",north="none"),
+    ]
+
+
+def iron_bars_trapdoor_observer_actions():
+    bars, trapdoor, observer = (20,80,4), (20,80,3), (19,80,4)
+    signal = (20,80,2)
+    return [
+        place(bars,"iron_bars"),place(trapdoor,"iron_trapdoor",facing="north",half="top"),
+        place(observer,"observer",facing="east"),step(8),
+        check("closed trapdoor has no connection to the bars",bars,"iron_bars",north="false"),
+        place(signal,"redstone_block"),
+        check("open trapdoor immediately connects to the bars",bars,"iron_bars",north="true"),
+        step(2),check("observer detects the bars' new shape",observer,"observer",powered="true"),
+        place(signal,"air"),
+        check("closing the trapdoor disconnects the bars",bars,"iron_bars",north="false"),
+    ]
+
+
 def wire_dot_shape_actions():
     dot, cross = (16,80,4), (20,80,4)
     dot_signal, cross_signal = (16,81,4), (20,81,4)
@@ -876,6 +908,20 @@ def piston_observer_pulse_actions():
     ]
 
 
+def observer_piston_chain_delay_actions():
+    moved, front, piston, observer, watched = (
+        (14,80,0),(15,80,0),(16,80,0),(17,80,0),(18,80,0))
+    return [
+        place(front,"piston",facing="south"),place(piston,"sticky_piston",facing="west"),
+        place(observer,"observer",facing="east"),step(4),place(watched,"stone"),step(),
+        check("observer input waits its first tick",observer,"observer",powered="false"),
+        step(),check("observer pulse starts",observer,"observer",powered="true"),
+        check("observer queues the piston chain",piston,"sticky_piston",extended="false"),
+        step(),check("queued chain starts on the following tick",piston,"sticky_piston",extended="true"),
+        check("front piston begins moving west",moved,"moving_piston",facing="west"),
+    ]
+
+
 def piston_actions(sticky):
     signal, piston, front, moved = [(x, 80, 0) for x in range(14, 18)]
     kind = "sticky_piston" if sticky else "piston"
@@ -930,6 +976,24 @@ def piston_limit_actions(length):
     return actions
 
 
+def piston_immovable_actions():
+    obstacles = ("obsidian","crying_obsidian","respawn_anchor","reinforced_deepslate")
+    actions = []
+    for z,block in enumerate(obstacles,start=4):
+        actions.extend([place((20,80,z),"piston",facing="east"),place((21,80,z),block),
+                        place((19,80,z),"redstone_block")])
+    actions.append(step(3))
+    for z,block in enumerate(obstacles,start=4):
+        actions.extend([check(f"{block} stops the piston",(20,80,z),"piston",extended="false"),
+                        check(f"{block} remains in place",(21,80,z),block)])
+    return actions+[
+        place((20,80,10),"piston",facing="east"),place((21,80,10),"honey_block"),
+        place((21,80,11),"obsidian"),place((19,80,10),"redstone_block"),step(3),
+        check("honey can move alongside immovable obsidian",(22,80,10),"honey_block"),
+        check("honey cannot drag obsidian sideways",(21,80,11),"obsidian"),
+    ]
+
+
 def piston_adhesion_actions(material, neighbor, sticks):
     piston, signal, front = (15,80,0), (14,80,0), (16,80,0)
     side, shifted = (16,80,1), (17,80,1)
@@ -951,6 +1015,50 @@ def piston_quasi_connectivity_actions():
         place(update, "stone"), step(8),
         check("neighbor update reveals quasi-power", piston, "piston", extended="true"),
         check("push occurs after neighbor update", (17,80,0), "stone"),
+    ]
+
+
+def piston_quasi_rail_support_actions():
+    piston, face, source = (15,80,0), (16,80,0), (14,81,0)
+    support, rail, rail_source = (15,80,1), (15,81,1), (15,81,2)
+    return [
+        place(piston,"piston",facing="east"),place(face,"stone"),
+        place(support,"stone"),place(rail,"activator_rail",shape="north_south"),step(4),
+        place(source,"redstone_block"),step(4),
+        check("quasi-power still waits without an update",piston,"piston",extended="false"),
+        place(rail_source,"redstone_block"),step(4),
+        check("rail receives power",rail,"activator_rail",powered="true"),
+        check("rail support update wakes the adjacent quasi-powered piston",piston,"piston",extended="true"),
+    ]
+
+
+def piston_quasi_rail_release_actions():
+    piston, face, source = (15,80,0), (16,80,0), (14,81,0)
+    support, rail, rail_source = (15,80,1), (15,81,1), (15,81,2)
+    return [
+        place(piston,"piston",facing="east"),place(face,"stone"),
+        place(support,"stone"),place(rail,"activator_rail",shape="north_south"),
+        place(rail_source,"redstone_block"),step(4),
+        check("rail starts powered before quasi-power exists",rail,"activator_rail",powered="true"),
+        place(source,"redstone_block"),step(4),
+        check("adding quasi-power alone keeps the piston retracted",piston,"piston",extended="false"),
+        place(rail_source,"air"),step(4),
+        check("rail loses power",rail,"activator_rail",powered="false"),
+        check("rail power loss wakes quasi-power",piston,"piston",extended="true"),
+    ]
+
+
+def piston_quasi_moved_source_actions():
+    piston, load, source, update = (15,80,0), (15,81,0), (15,82,0), (15,80,1)
+    return [
+        place(piston,"piston",facing="up"),place(load,"stone"),step(3),
+        place(source,"redstone_block"),step(3),
+        check("quasi source alone leaves the piston retracted",piston,"piston",extended="false"),
+        place(update,"stone"),step(),
+        check("piston remains extended for the activation tick",piston,"piston",extended="true"),
+        check("load begins moving upward",(15,82,0),"moving_piston",facing="up"),
+        check("quasi source begins moving out of range",(15,83,0),"moving_piston",facing="up"),
+        step(),check("piston stays extended while its load moves",piston,"piston",extended="true"),
     ]
 
 
@@ -994,6 +1102,8 @@ CASES.update({
     "observer_shape_order": observer_shape_order_actions(),
     "scaffolding_support_observer": scaffolding_support_observer_actions(),
     "trapdoor_piston_notification": trapdoor_piston_notification_actions(),
+    "wall_trapdoor_observer": wall_trapdoor_observer_actions(),
+    "iron_bars_trapdoor_observer": iron_bars_trapdoor_observer_actions(),
     "wire_dot_shape": wire_dot_shape_actions(),
     "wire_glass_step": wire_glass_step_actions(),
     "jukebox_sorter": jukebox_sorter_actions(),
@@ -1031,15 +1141,20 @@ CASES.update({
     "piston_note_instrument": piston_note_instrument_actions(),
     "piston_powered_observer": piston_powered_observer_actions(),
     "piston_observer_pulse": piston_observer_pulse_actions(),
+    "observer_piston_chain_delay": observer_piston_chain_delay_actions(),
     "piston_push": piston_actions(False),
     "piston_animation": piston_animation_actions(),
     "sticky_piston_pull": piston_actions(True),
     "piston_limit_12": piston_limit_actions(12),
     "piston_limit_13": piston_limit_actions(13),
+    "piston_immovable": piston_immovable_actions(),
     "piston_slime_adhesion": piston_adhesion_actions("slime_block", "stone", True),
     "piston_honey_adhesion": piston_adhesion_actions("honey_block", "stone", True),
     "piston_slime_honey_separation": piston_adhesion_actions("slime_block", "honey_block", False),
     "piston_quasi_connectivity": piston_quasi_connectivity_actions(),
+    "piston_quasi_rail_support": piston_quasi_rail_support_actions(),
+    "piston_quasi_rail_release": piston_quasi_rail_release_actions(),
+    "piston_quasi_moved_source": piston_quasi_moved_source_actions(),
     "repeater_short_pulse": repeater_short_pulse_actions(),
 })
 

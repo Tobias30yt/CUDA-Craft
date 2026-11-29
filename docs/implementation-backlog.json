@@ -1,6 +1,6 @@
 {
-  "version": "0.11.7",
-  "date": "2026-11-25",
+  "version": "0.11.8",
+  "date": "2026-11-29",
   "columns": ["ID", "Priorität", "Bereich", "Aufgabe", "Status", "Nächster Schritt", "Abnahmekriterium", "Abhängigkeit"],
   "tasks": [
     ["B001","P0","Portale","Beschädigte Portale abschalten","Erledigt","Regression bei Änderungen am Nachbarsystem erhalten","Beide Achsen: Seiten, Boden, Dach und Innenloch entfernen Portal vor Reise. Ecken bleiben optional.",""],

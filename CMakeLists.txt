@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(CUDACraft VERSION 0.11.7 LANGUAGES C CXX)
+project(CUDACraft VERSION 0.11.8 LANGUAGES C CXX)
 
 # The portable Windows pack must not depend on an installed VC++ redistributable.
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")

@@ -1,6 +1,6 @@
 # Orbital Strike Cannon: Vanilla-Abnahmetest für 1.21.11
 
-Stand 20.11.2026. **Die vollständige Schussfolge gelingt auf Vanilla 1.21.11.**
+Stand 29.11.2026. **Die vollständige Schussfolge gelingt auf Vanilla 1.21.11.**
 Auf CUDA Craft bestehen der Originalimport, die beiden Portal-Loader und
 separate Verhaltenstests. Der native Zieltreffer ist offen.
 Der Nutzer hat nach der Versionsprüfung ausdrücklich Minecraft **1.21.11** und
@@ -161,9 +161,15 @@ und der Vergleich der Blockänderungen besteht.
 Mit der Gerüst-Abstützung löst das Originalpanel auch auf CUDA Craft den
 ersten TNT-Duper aus. Im Vergleich mit `--flat-nether` entsteht die erste
 Ladung auf beiden Servern in Tick 752. Die erste Gruppe aus 19 Ladungen
-wartet in beiden Läufen an der Chunkgrenze. In Vanilla schiebt der
-Startmechanismus die Gruppe in die Beschleuniger und erreicht das Ziel.
-Die native Gruppe bleibt am Ausgang der Sammelkammer stehen.
+wartet in beiden Läufen an der Chunkgrenze. Die Zustandswechsel von
+Mauern und Eisengittern öffnen die Sammelkammer auch auf CUDA Craft.
+Die Kolben-Blockevents laufen vor geplanten Geräteübergängen; gültige
+Ausfahrereignisse gewinnen dabei gegen konkurrierende Einfahrereignisse.
+Comparator-, Repeater- und Observer-Übergänge wecken Kolben ausschließlich
+über ihren gerichteten Ausgangspfad. Im gespeicherten Vergleich stimmen dadurch
+die TNT-Zahlen von Tick 980 bis Tick 1080 an jedem Messpunkt überein, zuletzt
+`223/223`; auch alle Hopper-Abbilder stimmen in diesem Fenster überein. Der
+native Weitertransport nach Tick 1080 und die Zielankunft stehen noch aus.
 
 `--reference-cache <Datei.json.gz>` zeichnet die vollständigen Referenzdaten
 auf und kann dieselben Vanilla-Frames nach einem nativen Neubau wiederverwenden.

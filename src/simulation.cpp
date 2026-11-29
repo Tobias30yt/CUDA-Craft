@@ -24,6 +24,7 @@ constexpr std::string_view direction_names[]={"down","up","north","south","west"
 bool observer(int state) { return simdata::block(state).name == std::string_view("observer"); }
 bool comparator(int state) { return std::string_view(simdata::block(state).name)=="comparator"; }
 bool scaffolding(int state) { return std::string_view(simdata::block(state).name)=="scaffolding"; }
+bool wall(int state) { return std::string_view(simdata::block(state).name).ends_with("_wall"); }
 
 int scaffolding_support_state(const World& world,BlockPos position,int state) {
     using namespace simdata;
@@ -64,15 +65,31 @@ BlockPos observer_face(int state) {
     for(int i=0;i<6;++i)if(direction_names[i]==direction)return dirs[i];
     return dirs[3];
 }
+bool sticky_piston_chain(const World& world,BlockPos position) {
+    const int state=world.block(position);
+    return std::string_view(simdata::block(state).name)=="sticky_piston"&&
+        piston(world.block(add(position,observer_face(state))));
+}
 BlockPos state_direction(int s){auto f=simdata::property_value(s,"facing");return f=="north"?facing[0]:f=="south"?facing[1]:f=="west"?facing[2]:facing[3];}
 bool paired_vertical(int s){const auto half=simdata::property_value(s,"half");return half=="lower"||half=="upper";}
 bool bed(int s){return std::string_view(simdata::block(s).name).ends_with("_bed");}
-bool connects(int s){auto n=std::string_view(simdata::block(s).name);return n.ends_with("_fence")||n.ends_with("_pane")||n=="iron_bars";}
+bool pane(std::string_view name) { return name.ends_with("_pane")||name=="iron_bars"; }
+bool connects(int s) {
+    const std::string_view name=simdata::block(s).name;
+    return name.ends_with("_fence")||pane(name);
+}
+bool connection_exception(std::string_view name) {
+    return name.ends_with("_leaves")||name.ends_with("shulker_box")||name=="barrier"||
+        name=="carved_pumpkin"||name=="jack_o_lantern"||name=="pumpkin"||name=="melon";
+}
+bool connects_fence_gate(int state,BlockPos direction) {
+    return std::string_view(simdata::block(state).name).ends_with("_fence_gate")&&
+        ((state_direction(state).x!=0)!=(direction.x!=0));
+}
 int fluid_state(int s){
     static const auto table=[] {std::array<int,simdata::blocks[std::size(simdata::blocks)-1].last+1> values{};for(int i=0;i<static_cast<int>(values.size());++i)values[i]=simdata::property_value(i,"waterlogged")=="true"?simdata::water_state:i;return values;}();
     return s>=0&&s<static_cast<int>(table.size())?table[s]:s;
 }
-bool full_cube(int s){auto n=std::string_view(simdata::block(s).name);return simdata::block(s).solid&&!connects(s)&&!n.ends_with("_wall")&&!n.ends_with("_door")&&!n.ends_with("_trapdoor")&&!n.ends_with("_fence_gate")&&!n.ends_with("_stairs")&&!bed(s)&&(!n.ends_with("_slab")||simdata::property_value(s,"type")=="double");}
 bool redstone_conductor(int state) {
     return simdata::block_physics(state).conductor;
 }
@@ -136,6 +153,8 @@ void Simulation::changed(BlockPos p,int before,int after,bool notify_observers,b
     else if(std::string_view(simdata::block(before).name)=="hopper")hoppers_.erase(p);
     if(scaffolding(after))scaffolds_.insert(p);
     else if(scaffolding(before))scaffolds_.erase(p);
+    if(wall(after)||connects(after))connected_shapes_.insert(p);
+    else if(wall(before)||connects(before))connected_shapes_.erase(p);
     if(ejector(after))ejectors_.insert(p);
     else if(ejector(before))ejectors_.erase(p);
     if(powered_rail(after))powered_rails_.insert(p);
@@ -185,12 +204,22 @@ void Simulation::changed(BlockPos p,int before,int after,bool notify_observers,b
     }
     if(simdata::water(fluid_state(after))) schedule_water(p);
     for(auto d:dirs) { auto n=add(p,d); if(World::valid(n)&&simdata::water(fluid_state(world_.block(n)))) schedule_water(n); }
-    if(connects(after))shape_updates_.insert(p);
-    for(auto d:dirs) {auto n=add(p,d);if(World::valid(n)&&connects(world_.block(n)))shape_updates_.insert(n);}
     if(notify_observers&&notify_neighbors&&before!=after) {
         using namespace simdata;
+        const bool observer_transition=observer(after)&&same_device&&
+            property_value(before,"powered")!=property_value(after,"powered");
+        const bool ejector_transition=ejector(after)&&block(before).first==block(after).first&&
+            property_value(before,"triggered")!=property_value(after,"triggered");
+        const bool diode_transition=same_device&&(observer(after)||repeater(after)||comparator(after))&&
+            property_value(before,"powered")!=property_value(after,"powered");
         auto wake_piston=[&](BlockPos position) {
-            if(piston(world_.block(position)))piston_checks_.insert(position);
+            const auto settling=settling_piston_directions_.find(p);
+            if(settling!=settling_piston_directions_.end()&&position==add(p,settling->second))return;
+            const int state=world_.block(position);
+            if(!piston(state)||piston_powered(position,state)==
+                (property_value(state,"extended")=="true"))return;
+            ((observer_transition||ejector_transition)&&sticky_piston_chain(world_,position)?
+                deferred_piston_checks_:piston_checks_).insert(position);
         };
         if((simdata::copper_bulb(before)||simdata::copper_bulb(after))&&
            simdata::property_value(before,"lit")!=simdata::property_value(after,"lit"))
@@ -198,17 +227,20 @@ void Simulation::changed(BlockPos p,int before,int after,bool notify_observers,b
         if(comparator(after)||repeater(after)||torch(after))schedule_directional(p);
         for(auto d:dirs) {
             const auto neighbor=add(p,d);
-            wake_piston(neighbor);
+            if(!diode_transition)wake_piston(neighbor);
             if(circuits_.contains(neighbor))schedule_directional(neighbor);
+        }
+        if(powered_rail(before)&&powered_rail(after)&&
+           property_value(before,"powered")!=property_value(after,"powered")) {
+            const auto support=add(p,dirs[0]);
+            for(auto offset:dirs)wake_piston(add(support,offset));
         }
         // Dust updates the neighbors of each adjacent block when its power changes.
         // A direct redstone-block edit, by contrast, must not wake a remote QC piston.
         if(wire(before)&&wire(after)&&wire_power(before)!=wire_power(after)) {
             for(auto direction:dirs)for(auto offset:dirs)wake_piston(add(add(p,direction),offset));
         }
-        if(same_device&&(observer(after)||repeater(after)||comparator(after))&&
-           property_value(before,"powered")!=property_value(after,"powered"))
-            notify_diode_output(p,after);
+        if(diode_transition)notify_diode_output(p,after);
     }
 }
 void Simulation::activate(int cx,int cz,const std::vector<std::uint32_t>& blocks) {
@@ -421,21 +453,102 @@ bool Simulation::break_block(BlockPos p) {
     return world_.set_blocks(changes);
 }
 void Simulation::update_shapes() {
-    using namespace simdata;
     for(int budget=0;budget<4096&&!shape_updates_.empty();++budget) {
-        const auto p=*shape_updates_.begin();shape_updates_.erase(shape_updates_.begin());int state=world_.block(p);
-        if(!connects(state))continue;
-        const std::string_view name=block(state).name;const bool fence=name.ends_with("_fence");
-        constexpr const char* names[]={"north","south","west","east"};
-        for(int d=0;d<4;++d) {
-            int n=world_.block(add(p,facing[d]));const std::string_view other=block(n).name;
-            bool connected=full_cube(n);
-            if(fence)connected|=(other.ends_with("_fence")&&((name=="nether_brick_fence")== (other=="nether_brick_fence")))||other.ends_with("_fence_gate");
-            else connected|=other.ends_with("_pane")||other=="iron_bars";
-            state=with_property(state,names[d],connected?"true":"false");
-        }
-        if(state!=world_.block(p))world_.set(p,state);
+        const auto p=*shape_updates_.begin();
+        shape_updates_.erase(shape_updates_.begin());
+        if(connected_shapes_.contains(p))update_connection_shape(p);
     }
+}
+
+void Simulation::update_connection_shapes(BlockPos changed,int before,int after) {
+    if(connected_shapes_.empty())return;
+    const auto below=add(changed,dirs[0]);
+    if(connected_shapes_.contains(below)&&wall(world_.block(below)))update_wall_shape(below);
+    if((wall(before)&&wall(after))||(connects(before)&&simdata::block(before).first==simdata::block(after).first))return;
+    if(connected_shapes_.contains(changed))update_connection_shape(changed);
+    for(auto direction:facing) {
+        const auto neighbor=add(changed,direction);
+        if(connected_shapes_.contains(neighbor))update_connection_shape(neighbor);
+    }
+}
+
+void Simulation::update_connection_shape(BlockPos position) {
+    using namespace simdata;
+    const int state=world_.block(position);
+    if(wall(state)) {
+        update_wall_shape(position);
+        return;
+    }
+    const std::string_view name=block(state).name;
+    const bool fence=name.ends_with("_fence");
+    int next=state;
+    for(int i=0;i<4;++i) {
+        const auto direction=facing[i];
+        const int neighbor=world_.block(add(position,direction));
+        const std::string_view other=block(neighbor).name;
+        bool connected=!connection_exception(other)&&block_physics(neighbor).sturdy((i+2)^1);
+        if(fence) {
+            connected|=connects_fence_gate(neighbor,direction)||
+                (other.ends_with("_fence")&&(name=="nether_brick_fence")==(other=="nether_brick_fence"));
+        } else connected|=pane(other)||wall(neighbor);
+        next=with_property(next,direction_names[i+2],connected?"true":"false");
+    }
+    if(next!=state)world_.set(position,next,false);
+}
+
+void Simulation::update_wall_shape(BlockPos position) {
+    using namespace simdata;
+    const int state=world_.block(position);
+    const int above=world_.block(add(position,dirs[1]));
+    const auto cover=static_collision_boxes(above);
+    auto covered=[&](double left,double top,double right,double bottom) {
+        if(cover.empty())return false;
+        std::vector<double> xs{left,right},zs{top,bottom};
+        for(const auto& box:cover)if(box.min[1]<=0&&box.max[1]>0) {
+            if(box.min[0]>left&&box.min[0]<right)xs.push_back(box.min[0]);
+            if(box.max[0]>left&&box.max[0]<right)xs.push_back(box.max[0]);
+            if(box.min[2]>top&&box.min[2]<bottom)zs.push_back(box.min[2]);
+            if(box.max[2]>top&&box.max[2]<bottom)zs.push_back(box.max[2]);
+        }
+        std::ranges::sort(xs);
+        std::ranges::sort(zs);
+        for(std::size_t x=1;x<xs.size();++x)for(std::size_t z=1;z<zs.size();++z) {
+            if(xs[x]==xs[x-1]||zs[z]==zs[z-1])continue;
+            const double sample_x=(xs[x]+xs[x-1])*.5,sample_z=(zs[z]+zs[z-1])*.5;
+            if(!std::ranges::any_of(cover,[&](const auto& box) {
+                return box.min[1]<=0&&box.max[1]>0&&box.min[0]<=sample_x&&box.max[0]>=sample_x&&
+                    box.min[2]<=sample_z&&box.max[2]>=sample_z;
+            }))return false;
+        }
+        return true;
+    };
+    constexpr double inner_min=7./16,inner_max=9./16;
+    std::array<std::string_view,4> sides;
+    int next=state;
+    for(int i=0;i<4;++i) {
+        const auto direction=facing[i];
+        const int neighbor=world_.block(add(position,direction));
+        const std::string_view name=block(neighbor).name;
+        const bool connects=wall(neighbor)||pane(name)||connects_fence_gate(neighbor,direction)||
+            (!connection_exception(name)&&block_physics(neighbor).sturdy((i+2)^1));
+        const bool tall=connects&&covered(direction.x<0?0.:inner_min,direction.z<0?0.:inner_min,
+                                         direction.x>0?1.:inner_max,direction.z>0?1.:inner_max);
+        sides[i]=!connects?"none":tall?"tall":"low";
+        next=with_property(next,direction_names[i+2],sides[i]);
+    }
+    const bool north=sides[0]!="none",south=sides[1]!="none",west=sides[2]!="none",east=sides[3]!="none";
+    const bool asymmetric=north!=south||west!=east||!(north||south||west||east);
+    const bool opposite_tall=(sides[0]=="tall"&&sides[1]=="tall")||(sides[2]=="tall"&&sides[3]=="tall");
+    const std::string_view above_name=block(above).name;
+    const bool sign=above_name.ends_with("_sign")&&!above_name.ends_with("_hanging_sign");
+    const bool post_override=sign||above_name.ends_with("_banner")||
+        above_name.ends_with("_pressure_plate")||above_name=="torch"||above_name=="soul_torch"||
+        above_name=="redstone_torch"||above_name=="copper_torch"||above_name=="tripwire"||
+        above_name=="cactus_flower";
+    const bool post=(wall(above)&&property_value(above,"up")=="true")||asymmetric||
+        (!opposite_tall&&(post_override||covered(inner_min,inner_min,inner_max,inner_max)));
+    next=with_property(next,"up",post?"true":"false");
+    if(next!=state)world_.set(position,next,false);
 }
 static BlockPos device_support(BlockPos p,int s) {
     using namespace simdata;
@@ -581,7 +694,11 @@ void Simulation::notify_diode_output(BlockPos position,int state) {
     const auto rear=observer_face(state);
     const auto output=add(position,opposite(rear));
     auto notify=[&](BlockPos neighbor) {
-        if(piston(world_.block(neighbor)))piston_checks_.insert(neighbor);
+        const int piston_state=world_.block(neighbor);
+        if(piston(piston_state)&&piston_powered(neighbor,piston_state)!=
+            (simdata::property_value(piston_state,"extended")=="true"))
+            (observer(state)&&sticky_piston_chain(world_,neighbor)?
+                deferred_piston_checks_:piston_checks_).insert(neighbor);
         if(circuits_.contains(neighbor))schedule_directional(neighbor);
     };
     notify(output);
@@ -635,26 +752,39 @@ void Simulation::schedule_directional(BlockPos position) {
     world_.mark_dirty();
 }
 
+bool Simulation::piston_powered(BlockPos position,int state) const {
+    const auto direction=observer_face(state);
+    bool power=false;
+    for(auto offset:dirs)if(offset!=direction&&directional_input(position,offset)>0)power=true;
+    const auto above=add(position,dirs[1]);
+    for(auto offset:dirs)if(offset!=dirs[0]&&directional_input(above,offset)>0)power=true;
+    return power;
+}
+
 void Simulation::tick_pistons() {
     using namespace simdata;
-    std::vector<BlockPos> waiting;
+    std::set<BlockPos> waiting;
+    std::set<BlockPos> processed;
     for(int count=0;count<128&&!piston_checks_.empty();++count) {
-        const auto position=*piston_checks_.begin();
-        piston_checks_.erase(piston_checks_.begin());
-        if(!world_.ticks_blocks(position)){waiting.push_back(position);--count;continue;}
+        auto next=piston_checks_.begin();
+        for(auto candidate=piston_checks_.begin();candidate!=piston_checks_.end();++candidate) {
+            const int candidate_state=world_.block(*candidate);
+            if(piston(candidate_state)&&property_value(candidate_state,"extended")=="false"&&
+               piston_powered(*candidate,candidate_state)) {
+                next=candidate;
+                break;
+            }
+        }
+        const auto position=*next;
+        piston_checks_.erase(next);
+        if(!world_.ticks_blocks(position)){waiting.insert(position);--count;continue;}
+        if(!processed.insert(position).second)continue;
         const int state=world_.block(position);
         if(!piston(state))continue;
         const auto direction=observer_face(state);
         const auto head=add(position,direction);
         const bool sticky=std::string_view(block(state).name)=="sticky_piston";
-        bool power=false;
-        for(auto offset:dirs) {
-            if(offset!=direction&&directional_input(position,offset)>0)power=true;
-        }
-        const auto above=add(position,dirs[1]);
-        for(auto offset:dirs) {
-            if(offset!=dirs[0]&&directional_input(above,offset)>0)power=true;
-        }
+        const bool power=piston_powered(position,state);
         const bool extended=property_value(state,"extended")=="true";
         if(power==extended)continue;
         const auto in_bounds=[&](BlockPos p) {
@@ -680,7 +810,9 @@ void Simulation::tick_pistons() {
                 if(power&&!adjacent)destroyed.insert(p);
                 return power||adjacent;
             }
-            if(definition.hardness<0||physics.block_entity||(!piston_base&&physics.push==PushReaction::block)||
+            const bool immovable=name=="obsidian"||name=="crying_obsidian"||
+                name=="respawn_anchor"||name=="reinforced_deepslate";
+            if(immovable||definition.hardness<0||physics.block_entity||(!piston_base&&physics.push==PushReaction::block)||
                 name=="piston_head"||name=="moving_piston"||name=="nether_portal"||
                 (piston_base&&property_value(current,"extended")=="true")||
                 (physics.push==PushReaction::push_only&&(!power||adjacent)))
@@ -838,11 +970,17 @@ void Simulation::finish_piston_motion() {
         }
         if(std::string_view(simdata::block(world_.block(position)).name)=="moving_piston") {
             complete.emplace_back(position,settled_piston_state(motion.state));
+            settling_piston_directions_[position]=motion.direction;
             if(observer(motion.state))observers.emplace_back(position,motion.state);
         }
         it=moving_pistons_.erase(it);
     }
-    if(!complete.empty()&&world_.set_blocks(complete))
+    bool settled=false;
+    if(!complete.empty()) {
+        settled=world_.set_blocks(complete);
+    }
+    settling_piston_directions_.clear();
+    if(settled)
         for(const auto& [position,state]:observers)schedule_moved_observer(position,state);
 }
 
@@ -1253,6 +1391,9 @@ void Simulation::entities() {
 void Simulation::step() {
     ++tick;++day_time;
     update_shapes();
+    // Piston block events queued by late neighbor updates in the previous tick
+    // run before this tick's scheduled device transitions.
+    tick_pistons();
     tick_furnaces();
     tick_blocks();
     std::vector<BlockPos> due;
@@ -1331,6 +1472,8 @@ void Simulation::step() {
     }
     redstone();
     tick_pistons();
+    piston_checks_.insert(deferred_piston_checks_.begin(),deferred_piston_checks_.end());
+    deferred_piston_checks_.clear();
     redstone();
     tick_vehicles();tick_tnt();tick_items();entities();tick_hoppers();tick_jukeboxes();
     finish_piston_motion();

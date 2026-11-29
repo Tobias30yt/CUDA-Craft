@@ -113,9 +113,12 @@ private:
     std::map<BlockPos,PistonMotion> moving_pistons_;
     std::set<BlockPos> hoppers_;
     std::set<BlockPos> scaffolds_;
+    std::set<BlockPos> connected_shapes_;
     std::set<BlockPos> ejectors_;
     std::set<BlockPos> powered_rails_;
     std::set<BlockPos> detector_rails_;
+    std::map<BlockPos,BlockPos> settling_piston_directions_;
+    std::set<BlockPos> deferred_piston_checks_;
     std::set<BlockPos> daylight_detectors_;
     std::set<BlockPos> tnt_blocks_;
     std::map<BlockPos,int> comparator_outputs_;
@@ -148,10 +151,14 @@ private:
     void notify_diode_output(BlockPos position,int state);
     Event device_event(unsigned delay,int state,int priority=0);
     void tick_pistons();
+    bool piston_powered(BlockPos position,int state) const;
     void finish_piston_motion();
     void schedule_moved_observer(BlockPos position,int moved_state);
     void update_powered_rails(const std::set<BlockPos>& affected);
     void update_shapes();
+    void update_connection_shapes(BlockPos changed,int before,int after);
+    void update_connection_shape(BlockPos position);
+    void update_wall_shape(BlockPos wall);
     void tick_furnaces();
     void tick_jukeboxes();
     void jukebox_signal_changed(BlockPos position);

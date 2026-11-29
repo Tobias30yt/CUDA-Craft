@@ -160,6 +160,7 @@ bool World::set(BlockPos p,int state,bool notify_neighbors) {
         simulation_->update_rail_power(p,previous,state);
         simulation_->update_tnt(p);
     }
+    simulation_->update_connection_shapes(p,previous,state);
     return true;
 }
 bool World::set_blocks(const std::vector<std::pair<BlockPos,int>>& blocks) {
@@ -196,6 +197,7 @@ bool World::set_blocks(const std::vector<std::pair<BlockPos,int>>& blocks,bool i
         if(update_ejectors)simulation_->update_ejectors(c.p,c.before,c.after);
         simulation_->update_rail_power(c.p,c.before,c.after);
         simulation_->update_tnt(c.p);
+        simulation_->update_connection_shapes(c.p,c.before,c.after);
     };
     if(in_order) {
         // Neighbor callbacks can edit other blocks before all destinations are installed.
@@ -275,6 +277,7 @@ std::string World::place_template(std::string name,BlockPos origin,int variant) 
         simulation_->update_ejectors(p,values.first,values.second);
         simulation_->update_rail_power(p,values.first,values.second);
         simulation_->update_tnt(p);
+        simulation_->update_connection_shapes(p,values.first,values.second);
     }
     for(const auto& [cx,cz]:refresh)for(auto* player:players)player->refresh_chunk(cx,cz);
     return "Placed "+name+" ("+std::to_string(changed.size())+" blocks). Block-entity data skipped: "+std::to_string(data.value("unsupported_block_entities",0))+"; entities skipped: "+std::to_string(data.value("unsupported_entities",0))+". Template pieces are not assembled into full structures.";
